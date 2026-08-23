@@ -12,10 +12,10 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v5
         with:
           node-version: 20
           cache: npm
@@ -76,7 +76,7 @@ jobs:
         run: docker save taxwise-ai:ci | gzip > taxwise-ai.tar.gz
 
       - name: Upload Docker image artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
           name: taxwise-ai-image
           path: taxwise-ai.tar.gz
@@ -90,10 +90,10 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Download tested Docker image
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v6
         with:
           name: taxwise-ai-image
 
@@ -101,27 +101,57 @@ jobs:
         env:
           EC2_SSH_KEY: ${{ secrets.EC2_SSH_KEY }}
           EC2_KNOWN_HOSTS: ${{ secrets.EC2_KNOWN_HOSTS }}
+          EC2_HOST: ${{ secrets.EC2_HOST }}
         run: |
           install -m 600 /dev/null "$RUNNER_TEMP/ec2_key"
           printf '%s\n' "$EC2_SSH_KEY" > "$RUNNER_TEMP/ec2_key"
           install -m 600 /dev/null "$RUNNER_TEMP/known_hosts"
           printf '%s\n' "$EC2_KNOWN_HOSTS" > "$RUNNER_TEMP/known_hosts"
+          ssh-keygen -F "$EC2_HOST" -f "$RUNNER_TEMP/known_hosts" >/dev/null
 
       - name: Copy image and deployment script
+        env:
+          EC2_HOST: ${{ secrets.EC2_HOST }}
+          EC2_USER: ${{ secrets.EC2_USER }}
         run: |
           scp -i "$RUNNER_TEMP/ec2_key" \
             -o UserKnownHostsFile="$RUNNER_TEMP/known_hosts" \
             -o StrictHostKeyChecking=yes \
+            -o IdentitiesOnly=yes \
+            -o BatchMode=yes \
+            -o ConnectTimeout=30 \
             taxwise-ai.tar.gz scripts/ec2/deploy.sh \
-            "${{ secrets.EC2_USER }}@${{ secrets.EC2_HOST }}:/tmp/"
+            "$EC2_USER@$EC2_HOST:/tmp/"
 
-      - name: Deploy on EC2
+      - name: Verify EC2 SSH session
+        env:
+          EC2_HOST: ${{ secrets.EC2_HOST }}
+          EC2_USER: ${{ secrets.EC2_USER }}
         run: |
           ssh -i "$RUNNER_TEMP/ec2_key" \
             -o UserKnownHostsFile="$RUNNER_TEMP/known_hosts" \
             -o StrictHostKeyChecking=yes \
-            "${{ secrets.EC2_USER }}@${{ secrets.EC2_HOST }}" \
-            'sudo install -d -m 750 -o "$USER" -g docker /opt/taxwise-ai && \
+            -o IdentitiesOnly=yes \
+            -o BatchMode=yes \
+            -o ConnectTimeout=30 \
+            "$EC2_USER@$EC2_HOST" \
+            'set -e; printf "ssh_ok host=%s user=%s\\n" "$(hostname)" "$USER"; if command -v docker >/dev/null 2>&1; then docker info >/dev/null; elif test -x /snap/bin/docker; then /snap/bin/docker info >/dev/null; else printf "%s\\n" "docker command not found" >&2; exit 1; fi; printf "%s\\n" "docker_ok"'
+
+      - name: Deploy on EC2
+        env:
+          EC2_HOST: ${{ secrets.EC2_HOST }}
+          EC2_USER: ${{ secrets.EC2_USER }}
+        run: |
+          ssh -i "$RUNNER_TEMP/ec2_key" \
+            -o UserKnownHostsFile="$RUNNER_TEMP/known_hosts" \
+            -o StrictHostKeyChecking=yes \
+            -o IdentitiesOnly=yes \
+            -o BatchMode=yes \
+            -o ConnectTimeout=30 \
+            "$EC2_USER@$EC2_HOST" \
+            'set -euo pipefail; \
+             printf "remote_user=%s host=%s\\n" "$USER" "$(hostname)"; \
+             sudo install -d -m 750 -o "$USER" -g docker /opt/taxwise-ai && \
              mv /tmp/taxwise-ai.tar.gz /opt/taxwise-ai/taxwise-ai.tar.gz && \
              sudo install -m 750 -o "$USER" -g docker /tmp/deploy.sh /opt/taxwise-ai/deploy.sh && \
              /opt/taxwise-ai/deploy.sh'

@@ -357,6 +357,8 @@ The deploy job then runs only for pushes to `main`. It transfers the image produ
 
 The reusable server script is `scripts/ec2/deploy.sh`. It requires the server environment file and refuses to deploy when that file is missing.
 
+The workflow performs an SSH preflight before deployment. If the preflight fails, check the `EC2_HOST`, `EC2_USER`, `EC2_SSH_KEY`, and `EC2_KNOWN_HOSTS` secrets first. The private key must match the public key in the EC2 user account, and `EC2_KNOWN_HOSTS` must contain the complete `ssh-keyscan` host line rather than only a SHA256 fingerprint. The preflight also accepts Docker installed through either `apt` or Snap.
+
 ### Manual deployment
 
 For a controlled manual deployment, build and package the production image locally, then copy the bundle and script to the prepared server:
