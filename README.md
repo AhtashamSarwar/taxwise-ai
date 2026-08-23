@@ -353,6 +353,8 @@ ssh-keyscan -t ed25519 YOUR_EC2_HOST
 
 Review the fingerprint against the EC2 host before storing the output. The workflow uses strict host-key checking and will fail rather than trust an unexpected host.
 
+Store the complete output line as `EC2_KNOWN_HOSTS`, including the hostname, `ssh-ed25519`, and base64 public key. Do not store the `256 SHA256:...` fingerprint produced by piping the output to `ssh-keygen -lf -`. The deployment job also requires a readable unencrypted private key in `EC2_SSH_KEY`; passphrase-protected keys cannot be used by this non-interactive workflow.
+
 The deploy job then runs only for pushes to `main`. It transfers the image produced by the CI job, loads it with Docker, replaces the old container, maps host port 80 to container port 3000, and waits for the container health check.
 
 The reusable server script is `scripts/ec2/deploy.sh`. It requires the server environment file and refuses to deploy when that file is missing.

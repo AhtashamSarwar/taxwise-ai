@@ -93,7 +93,7 @@ jobs:
         uses: actions/checkout@v5
 
       - name: Download tested Docker image
-        uses: actions/download-artifact@v6
+        uses: actions/download-artifact@v7
         with:
           name: taxwise-ai-image
 
@@ -103,11 +103,33 @@ jobs:
           EC2_KNOWN_HOSTS: ${{ secrets.EC2_KNOWN_HOSTS }}
           EC2_HOST: ${{ secrets.EC2_HOST }}
         run: |
+          set -euo pipefail
+          if [[ -z "$EC2_SSH_KEY" ]]; then
+            printf '%s\n' 'EC2_SSH_KEY is empty.' >&2
+            exit 1
+          fi
+          if ! printf '%s\n' "$EC2_SSH_KEY" | grep -q -- 'BEGIN .* PRIVATE KEY'; then
+            printf '%s\n' 'EC2_SSH_KEY does not contain a recognized private-key header.' >&2
+            exit 1
+          fi
           install -m 600 /dev/null "$RUNNER_TEMP/ec2_key"
           printf '%s\n' "$EC2_SSH_KEY" > "$RUNNER_TEMP/ec2_key"
+          if ! ssh-keygen -y -f "$RUNNER_TEMP/ec2_key" >/dev/null 2>&1; then
+            printf '%s\n' 'EC2_SSH_KEY is not a readable unencrypted private key.' >&2
+            exit 1
+          fi
+          if [[ -z "$EC2_KNOWN_HOSTS" ]]; then
+            printf '%s\n' 'EC2_KNOWN_HOSTS is empty.' >&2
+            exit 1
+          fi
           install -m 600 /dev/null "$RUNNER_TEMP/known_hosts"
           printf '%s\n' "$EC2_KNOWN_HOSTS" > "$RUNNER_TEMP/known_hosts"
-          ssh-keygen -F "$EC2_HOST" -f "$RUNNER_TEMP/known_hosts" >/dev/null
+          if ! ssh-keygen -F "$EC2_HOST" -f "$RUNNER_TEMP/known_hosts" >/dev/null; then
+            printf 'No known-hosts entry found for EC2_HOST=%s. Store the complete ssh-keyscan line, not a SHA256 fingerprint.\n' "$EC2_HOST" >&2
+            printf '%s\n' 'Known-host fingerprints in the supplied file:' >&2
+            ssh-keygen -l -f "$RUNNER_TEMP/known_hosts" >&2 || true
+            exit 1
+          fi
 
       - name: Copy image and deployment script
         env:
