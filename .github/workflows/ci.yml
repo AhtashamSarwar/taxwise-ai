@@ -105,27 +105,44 @@ jobs:
         run: |
           set -euo pipefail
           if [[ -z "$EC2_SSH_KEY" ]]; then
-            printf '%s\n' 'EC2_SSH_KEY is empty.' >&2
+            echo "EC2_SSH_KEY is empty." >&2
             exit 1
           fi
           install -m 600 /dev/null "$RUNNER_TEMP/ec2_key"
-          printf '%s' "$EC2_SSH_KEY" | tr -d '\r' > "$RUNNER_TEMP/ec2_key"
+          printf '%s\n' "$EC2_SSH_KEY" > "$RUNNER_TEMP/ec2_key"
+
+          sed -i 's/\r$//' "$RUNNER_TEMP/ec2_key"
+          echo "SSH key header:"
+          head -n 1 "$RUNNER_TEMP/ec2_key"
+
+          echo "SSH key footer:"
+          tail -n 1 "$RUNNER_TEMP/ec2_key"
+
+          echo "SSH key size:"
+          wc -c < "$RUNNER_TEMP/ec2_key"
+
           if ! ssh-keygen -y -f "$RUNNER_TEMP/ec2_key" >/dev/null 2>&1; then
-            printf 'EC2_SSH_KEY is not a readable unencrypted private key (bytes=%s).\n' "$(wc -c < "$RUNNER_TEMP/ec2_key")" >&2
+            echo "EC2_SSH_KEY is not a valid readable private key." >&2
             exit 1
           fi
+
+          echo "EC2_SSH_KEY validation successful."
+
           if [[ -z "$EC2_KNOWN_HOSTS" ]]; then
-            printf '%s\n' 'EC2_KNOWN_HOSTS is empty.' >&2
+            echo "EC2_KNOWN_HOSTS is empty." >&2
             exit 1
           fi
           install -m 600 /dev/null "$RUNNER_TEMP/known_hosts"
-          printf '%s' "$EC2_KNOWN_HOSTS" | tr -d '\r' > "$RUNNER_TEMP/known_hosts"
+          printf '%s\n' "$EC2_KNOWN_HOSTS" > "$RUNNER_TEMP/known_hosts"
+          sed -i 's/\r$//' "$RUNNER_TEMP/known_hosts"
+
           if ! ssh-keygen -F "$EC2_HOST" -f "$RUNNER_TEMP/known_hosts" >/dev/null; then
-            printf 'No known-hosts entry found for EC2_HOST=%s. Store the complete ssh-keyscan line, not a SHA256 fingerprint.\n' "$EC2_HOST" >&2
-            printf '%s\n' 'Known-host fingerprints in the supplied file:' >&2
-            ssh-keygen -l -f "$RUNNER_TEMP/known_hosts" >&2 || true
+            echo "No known-hosts entry found for EC2_HOST=$EC2_HOST." >&2
+            echo "Store the complete ssh-keyscan line, not a SHA256 fingerprint." >&2
             exit 1
           fi
+
+          echo "Known hosts validation successful."
 
       - name: Copy image and deployment script
         env:
