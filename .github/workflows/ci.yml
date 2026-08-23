@@ -71,3 +71,57 @@ jobs:
             fi
             sleep 2
           done
+
+      - name: Package tested Docker image
+        run: docker save taxwise-ai:ci | gzip > taxwise-ai.tar.gz
+
+      - name: Upload Docker image artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: taxwise-ai-image
+          path: taxwise-ai.tar.gz
+          retention-days: 1
+
+  deploy-ec2:
+    name: Deploy to AWS EC2
+    needs: build-and-test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.ENABLE_EC2_DEPLOY == 'true'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download tested Docker image
+        uses: actions/download-artifact@v4
+        with:
+          name: taxwise-ai-image
+
+      - name: Install SSH key
+        env:
+          EC2_SSH_KEY: ${{ secrets.EC2_SSH_KEY }}
+          EC2_KNOWN_HOSTS: ${{ secrets.EC2_KNOWN_HOSTS }}
+        run: |
+          install -m 600 /dev/null "$RUNNER_TEMP/ec2_key"
+          printf '%s\n' "$EC2_SSH_KEY" > "$RUNNER_TEMP/ec2_key"
+          install -m 600 /dev/null "$RUNNER_TEMP/known_hosts"
+          printf '%s\n' "$EC2_KNOWN_HOSTS" > "$RUNNER_TEMP/known_hosts"
+
+      - name: Copy image and deployment script
+        run: |
+          scp -i "$RUNNER_TEMP/ec2_key" \
+            -o UserKnownHostsFile="$RUNNER_TEMP/known_hosts" \
+            -o StrictHostKeyChecking=yes \
+            taxwise-ai.tar.gz scripts/ec2/deploy.sh \
+            "${{ secrets.EC2_USER }}@${{ secrets.EC2_HOST }}:/tmp/"
+
+      - name: Deploy on EC2
+        run: |
+          ssh -i "$RUNNER_TEMP/ec2_key" \
+            -o UserKnownHostsFile="$RUNNER_TEMP/known_hosts" \
+            -o StrictHostKeyChecking=yes \
+            "${{ secrets.EC2_USER }}@${{ secrets.EC2_HOST }}" \
+            'sudo install -d -m 750 -o "$USER" -g docker /opt/taxwise-ai && \
+             mv /tmp/taxwise-ai.tar.gz /opt/taxwise-ai/taxwise-ai.tar.gz && \
+             sudo install -m 750 -o "$USER" -g docker /tmp/deploy.sh /opt/taxwise-ai/deploy.sh && \
+             /opt/taxwise-ai/deploy.sh'

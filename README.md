@@ -32,7 +32,7 @@ TaxWise AI is an AI-assisted product recommendation website where users can:
 | AI | Simulated assistant + optional OpenAI with streaming |
 | Testing | Vitest |
 | CI | GitHub Actions |
-| Deployment | Vercel |
+| Deployment | Docker on AWS EC2 |
 
 ## Setup Instructions
 
@@ -263,3 +263,128 @@ docker inspect --format='{{json .State.Health}}' $(docker ps -q --filter ancesto
 ```
 
 Normal local development remains available outside Docker with `npm ci`, `npm run dev`, `npm test`, and `npm run build`.
+
+## DevOps Architecture
+
+TaxWise AI is deployed as a stateless Next.js container. The portfolio deployment path uses one AWS EC2 instance running Docker; no database, queue, or separate backend service is required for the current application.
+
+```mermaid
+flowchart LR
+  GitHub[GitHub Repository] --> Actions[GitHub Actions]
+  Actions --> Checks[Lint, Tests, Next Build]
+  Checks --> Image[Docker Build and Smoke Test]
+  Image --> Artifact[Tested Image Artifact]
+  Artifact --> SSH[SSH Deployment]
+  SSH --> EC2[AWS EC2 Linux Host]
+  EC2 --> Container[Production Docker Container]
+  Container --> App[Live TaxWise AI Application]
+```
+
+The workflow builds and tests the Docker image before it can deploy. The EC2 deployment is deliberately gated by the `ENABLE_EC2_DEPLOY` repository variable so adding the workflow cannot unexpectedly change a server.
+
+## CI/CD Pipeline
+
+The workflow in `.github/workflows/ci.yml` runs on pull requests and pushes to `main`:
+
+1. Installs the locked npm dependencies with `npm ci`.
+2. Runs ESLint, Vitest, and the Next.js production build.
+3. Builds the Docker `runner` target and waits for its health check.
+4. Tests the homepage, products API, and recommendation API.
+5. Saves the tested image as a short-lived GitHub Actions artifact.
+6. On an enabled `main` push, securely copies that exact artifact to EC2 over SSH and runs the deployment script.
+
+The deployment job is inactive by default. Enable it only after configuring the EC2 host and GitHub secrets described below.
+
+## AWS EC2 Deployment
+
+### Recommended architecture
+
+Use one Ubuntu EC2 instance for this stateless portfolio application:
+
+- EC2 instance: Free Tier-eligible size for your account and region
+- Docker Engine: runs the production `taxwise-ai-production` container
+- Public security-group rule: TCP 80 from `0.0.0.0/0`
+- SSH rule: TCP 22 only from your current public IP, never from the whole internet
+- Optional AI: server-side OpenAI variables stored only in `/opt/taxwise-ai/.env`
+
+AWS Free Tier eligibility depends on the account age, region, instance type, storage, public IPv4 usage, and current AWS terms. A public IPv4 address, EBS storage, data transfer, or an instance left running can create charges. Set a billing alarm and stop or terminate the instance when it is not needed. No AWS resources are created by this repository.
+
+### Prepare an EC2 host
+
+After creating an Ubuntu EC2 instance and restricting its security group, copy or run the tracked bootstrap script on the server:
+
+```bash
+scp scripts/ec2/bootstrap-ubuntu.sh ubuntu@YOUR_EC2_HOST:/tmp/
+ssh ubuntu@YOUR_EC2_HOST 'bash /tmp/bootstrap-ubuntu.sh'
+```
+
+After logging in again, configure runtime variables on the server. Do not commit this file:
+
+```bash
+sudo install -d -m 750 -o "$USER" -g docker /opt/taxwise-ai
+sudo touch /opt/taxwise-ai/.env
+sudo chown "$USER":docker /opt/taxwise-ai/.env
+sudo chmod 640 /opt/taxwise-ai/.env
+sudo nano /opt/taxwise-ai/.env
+```
+
+The file may contain `OPENAI_API_KEY`, `OPENAI_API_URL`, and `OPENAI_MODEL`. The application works without them using its simulated assistant.
+
+### Enable the GitHub Actions deployment
+
+Add these GitHub Actions secrets:
+
+- `EC2_HOST`: EC2 public DNS name or Elastic IP
+- `EC2_USER`: usually `ubuntu` for the Ubuntu AMI
+- `EC2_SSH_KEY`: the private SSH key for the EC2 user, stored only as a GitHub Secret
+- `EC2_KNOWN_HOSTS`: the verified `known_hosts` line for the EC2 host, stored only as a GitHub Secret
+
+Add this repository variable:
+
+```text
+ENABLE_EC2_DEPLOY=true
+```
+
+Generate the host key line from a trusted network before adding it as `EC2_KNOWN_HOSTS`:
+
+```bash
+ssh-keyscan -t ed25519 YOUR_EC2_HOST
+```
+
+Review the fingerprint against the EC2 host before storing the output. The workflow uses strict host-key checking and will fail rather than trust an unexpected host.
+
+The deploy job then runs only for pushes to `main`. It transfers the image produced by the CI job, loads it with Docker, replaces the old container, maps host port 80 to container port 3000, and waits for the container health check.
+
+The reusable server script is `scripts/ec2/deploy.sh`. It requires the server environment file and refuses to deploy when that file is missing.
+
+### Manual deployment
+
+For a controlled manual deployment, build and package the production image locally, then copy the bundle and script to the prepared server:
+
+```bash
+docker build --target runner -t taxwise-ai:ci .
+docker save taxwise-ai:ci | gzip > taxwise-ai.tar.gz
+scp taxwise-ai.tar.gz scripts/ec2/deploy.sh ubuntu@YOUR_EC2_HOST:/tmp/
+ssh ubuntu@YOUR_EC2_HOST 'sudo install -d -m 750 -o "$USER" -g docker /opt/taxwise-ai && mv /tmp/taxwise-ai.tar.gz /opt/taxwise-ai/taxwise-ai.tar.gz && sudo install -m 750 -o "$USER" -g docker /tmp/deploy.sh /opt/taxwise-ai/deploy.sh && /opt/taxwise-ai/deploy.sh'
+```
+
+The application is then available at `http://YOUR_EC2_HOST/`. A domain, HTTPS termination, reverse proxy, and automated rollback can be added later if the project grows beyond a Free Tier portfolio deployment.
+
+## Security Considerations
+
+- AWS credentials are not required by the workflow and are not stored in the repository.
+- The EC2 private key is supplied only through the `EC2_SSH_KEY` GitHub Secret.
+- OpenAI keys stay on the EC2 host in `/opt/taxwise-ai/.env` and are injected at runtime.
+- `.env` files, Docker build secrets, dependencies, and source control metadata are excluded from the Docker context where appropriate.
+- SSH should be restricted to your IP in the EC2 security group; HTTP may be public for the portfolio demo.
+- The container runs as the non-root `nextjs` user and includes a health check.
+- The current public admin page is intentionally unauthenticated and should not be treated as an administrative control plane.
+
+## Deployment Workflow
+
+```text
+Code push -> GitHub Actions -> npm checks -> Docker build -> container smoke test
+      -> tested image artifact -> SSH -> EC2 Docker host -> health check -> live app
+```
+
+Vercel remains an additional existing deployment option, but it is not part of the primary AWS portfolio path and does not use the Dockerfile.
