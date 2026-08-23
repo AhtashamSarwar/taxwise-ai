@@ -190,3 +190,4 @@ jobs:
              mv /tmp/taxwise-ai.tar.gz /opt/taxwise-ai/taxwise-ai.tar.gz && \
              sudo install -m 750 -o "$USER" -g docker /tmp/deploy.sh /opt/taxwise-ai/deploy.sh && \
              /opt/taxwise-ai/deploy.sh'
+             
