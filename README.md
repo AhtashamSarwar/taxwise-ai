@@ -203,3 +203,63 @@ Project scaffolding, code generation, README, architecture |
 ---
 
 Built with Next.js — one stack for frontend and backend.
+
+## Docker Setup
+
+### Prerequisites
+
+- Docker Engine or Docker Desktop with Compose
+- At least 2 GB of available memory for the Next.js build
+
+The image build needs network access to download npm packages and the Google font used by the app. The optional AI assistant also needs outbound HTTPS access at runtime.
+
+### Production container
+
+Build and run the production image:
+
+```bash
+docker build -t taxwise-ai .
+docker run --rm -p 3000:3000 taxwise-ai
+```
+
+Open [http://localhost:3000](http://localhost:3000). The container listens on port `3000` and includes a Docker health check for the home page.
+
+To pass the optional AI settings without putting secrets in the image:
+
+```bash
+docker run --rm -p 3000:3000 \
+  -e OPENAI_API_KEY \
+  -e OPENAI_API_URL \
+  -e OPENAI_MODEL \
+  taxwise-ai
+```
+
+`OPENAI_API_KEY` is optional. Without it, the app uses its simulated assistant. `OPENAI_API_URL` defaults to the OpenAI chat-completions endpoint, and `OPENAI_MODEL` defaults to `gpt-4o-mini` in the application code. Set either variable explicitly when using a compatible provider or another model.
+
+### Docker Compose
+
+Run the production service with Compose:
+
+```bash
+docker compose up --build app
+```
+
+For a development container with hot reload and the source tree mounted:
+
+```bash
+docker compose --profile dev up --build dev
+```
+
+Compose reads `OPENAI_API_KEY`, `OPENAI_API_URL`, and `OPENAI_MODEL` from the shell environment. A local `.env` file can also provide them; it is ignored by Git and must never be committed.
+
+Useful commands:
+
+```bash
+docker compose ps
+docker compose logs -f app
+docker compose down
+docker image ls taxwise-ai
+docker inspect --format='{{json .State.Health}}' $(docker ps -q --filter ancestor=taxwise-ai)
+```
+
+Normal local development remains available outside Docker with `npm ci`, `npm run dev`, `npm test`, and `npm run build`.

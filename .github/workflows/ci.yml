@@ -31,3 +31,43 @@ jobs:
 
       - name: Build
         run: npm run build
+
+      - name: Build Docker production image
+        run: docker build --target runner -t taxwise-ai:ci .
+
+      - name: Smoke test Docker production image
+        run: |
+          set -euo pipefail
+          container_id=$(docker run -d --name taxwise-ai-ci -p 3000:3000 taxwise-ai:ci)
+          trap 'docker rm -f "$container_id"' EXIT
+
+          for attempt in {1..30}; do
+            if curl --fail --silent --show-error http://127.0.0.1:3000/ > /dev/null; then
+              break
+            fi
+            if [ "$attempt" -eq 30 ]; then
+              docker logs "$container_id"
+              exit 1
+            fi
+            sleep 2
+          done
+
+          curl --fail --silent --show-error http://127.0.0.1:3000/products > /dev/null
+          curl --fail --silent --show-error http://127.0.0.1:3000/api/products > /dev/null
+          curl --fail --silent --show-error \
+            -X POST http://127.0.0.1:3000/api/recommend \
+            -H 'content-type: application/json' \
+            --data '{"filingType":"personal","incomeSources":["salary"],"deductions":["none"],"helpPreference":"self"}' \
+            > /dev/null
+
+          for attempt in {1..30}; do
+            health_status=$(docker inspect --format '{{.State.Health.Status}}' "$container_id")
+            if [ "$health_status" = healthy ]; then
+              exit 0
+            fi
+            if [ "$health_status" = unhealthy ] || [ "$attempt" -eq 30 ]; then
+              docker logs "$container_id"
+              exit 1
+            fi
+            sleep 2
+          done
