@@ -108,14 +108,10 @@ jobs:
             printf '%s\n' 'EC2_SSH_KEY is empty.' >&2
             exit 1
           fi
-          if ! printf '%s\n' "$EC2_SSH_KEY" | grep -q -- 'BEGIN .* PRIVATE KEY'; then
-            printf '%s\n' 'EC2_SSH_KEY does not contain a recognized private-key header.' >&2
-            exit 1
-          fi
           install -m 600 /dev/null "$RUNNER_TEMP/ec2_key"
-          printf '%s\n' "$EC2_SSH_KEY" > "$RUNNER_TEMP/ec2_key"
+          printf '%s' "$EC2_SSH_KEY" | tr -d '\r' > "$RUNNER_TEMP/ec2_key"
           if ! ssh-keygen -y -f "$RUNNER_TEMP/ec2_key" >/dev/null 2>&1; then
-            printf '%s\n' 'EC2_SSH_KEY is not a readable unencrypted private key.' >&2
+            printf 'EC2_SSH_KEY is not a readable unencrypted private key (bytes=%s).\n' "$(wc -c < "$RUNNER_TEMP/ec2_key")" >&2
             exit 1
           fi
           if [[ -z "$EC2_KNOWN_HOSTS" ]]; then
@@ -123,7 +119,7 @@ jobs:
             exit 1
           fi
           install -m 600 /dev/null "$RUNNER_TEMP/known_hosts"
-          printf '%s\n' "$EC2_KNOWN_HOSTS" > "$RUNNER_TEMP/known_hosts"
+          printf '%s' "$EC2_KNOWN_HOSTS" | tr -d '\r' > "$RUNNER_TEMP/known_hosts"
           if ! ssh-keygen -F "$EC2_HOST" -f "$RUNNER_TEMP/known_hosts" >/dev/null; then
             printf 'No known-hosts entry found for EC2_HOST=%s. Store the complete ssh-keyscan line, not a SHA256 fingerprint.\n' "$EC2_HOST" >&2
             printf '%s\n' 'Known-host fingerprints in the supplied file:' >&2
